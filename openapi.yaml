@@ -1,0 +1,370 @@
+openapi: "3.1.0"
+info:
+  title: Infobip Runtime API
+  description: |
+    Runtime API for the infobip extension. It serves the Console's read-only status. Message text, subjects, HTML bodies,
+    attachments, file names and call text are not stored.
+
+    The direct email operations, `infobip.email.send` and
+    `infobip.email.templates.list / get / create / update / delete`, are served at `/email/send` and `/email/templates...`. Every
+    route needs a signed-in operator with the project role PROJECT_ADMIN. An error answer is
+    `{ "error": { "code", "message", "context"? } }`; no answer carries html, attachment bytes, file names, subjects or addresses.
+
+    All endpoints operate within the authenticated project context established by the Stack-SDK session. No separate
+    authentication headers are required; the project context is forwarded by the gateway.
+  version: "0.3.11"
+  contact:
+    name: Kilimanjaro
+    url: https://kilimanjaro.dev
+
+servers:
+  - url: "https://{orgSlug}.{apiHost}/@{projectSlug}/extensions/infobip/v1"
+    description: Infobip runtime API (project-scoped)
+    variables:
+      orgSlug:
+        default: "my-org"
+        description: Organisation slug
+      apiHost:
+        default: "api-host"
+        description: The deployment's API host, filled from deployment config by the Console and CLI
+      projectSlug:
+        default: "my-project"
+        description: Project slug (kebab-case; `[a-z][a-z0-9-]{1,62}`)
+
+tags:
+  - name: sync
+    description: Status inspection
+  - name: email
+    description: Direct email send and Infobip email templates
+
+paths:
+
+  /sync/status:
+    get:
+      operationId: sync_status
+      x-k9o-method: "sync.status"
+      summary: Connection state and message counts by channel and status
+      description: |
+        Read-only. Reads this extension's own tables and makes no call to Infobip. Returns no recipient, message id, key or payload.
+      tags: [sync]
+      responses:
+        "200":
+          description: Status
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [connection, messages]
+                properties:
+                  connection:
+                    type: string
+                    enum: [connected, reconnect]
+                  messages:
+                    type: object
+                    description: Counts by channel, then by status.
+                    additionalProperties:
+                      type: object
+                      additionalProperties:
+                        type: integer
+
+  /email/send:
+    post:
+      operationId: email_send
+      x-k9o-method: "email.send"
+      summary: Refuses, since a direct email call has no sender (422 No email sender is configured)
+      description: |
+        Refuses with `422 INFOBIP_INVALID_PARAMETER` and the message "No email sender is configured.": a direct call has no sender address. Email is sent through the platform's messaging API.
+
+        The body is `EmailSendRequest`, at most 1 MiB (413 above that); the whole send must also fit 512 KiB (422 `request_too_large`). `idempotency_key` is the send id. A field outside that schema is ignored: the sender, the
+        account host and every other setting come from the install, never from the body. `identity: true` only adds a refusal
+        (tracking is refused); no field relaxes one. With cc or bcc it is one message; with only `to` it is one message per
+        recipient and the answer lists each in `results`.
+      tags: [email]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EmailSendRequest" }
+      responses:
+        "200":
+          description: Accepted by Infobip (handed over, not delivered)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EmailSendResult" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+
+  /email/templates:
+    get:
+      operationId: email_templates_list
+      x-k9o-method: "emailTemplates.list"
+      summary: List Infobip email templates
+      tags: [email]
+      parameters:
+        - { name: page, in: query, required: false, schema: { type: integer, minimum: 0 } }
+        - { name: size, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 100 } }
+      responses:
+        "200":
+          description: Templates, without their html
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [templates]
+                properties:
+                  templates:
+                    type: array
+                    items: { $ref: "#/components/schemas/EmailTemplate" }
+                  page: { type: integer }
+                  size: { type: integer }
+                  total_pages: { type: integer }
+                  total_results: { type: integer }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      operationId: email_templates_create
+      x-k9o-method: "emailTemplates.create"
+      summary: Create an Infobip email template
+      tags: [email]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EmailTemplateInput" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EmailTemplate" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /email/templates/{id}:
+    get:
+      operationId: email_templates_get
+      x-k9o-method: "emailTemplates.get"
+      summary: Read one Infobip email template
+      tags: [email]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, minimum: 1 } }
+      responses:
+        "200":
+          description: The template, without its html
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EmailTemplate" }
+        default: { $ref: "#/components/responses/Error" }
+    put:
+      operationId: email_templates_update
+      x-k9o-method: "emailTemplates.update"
+      summary: Change an Infobip email template
+      tags: [email]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, minimum: 1 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EmailTemplateInput" }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EmailTemplate" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: email_templates_delete
+      x-k9o-method: "emailTemplates.delete"
+      summary: Delete an Infobip email template
+      tags: [email]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, minimum: 1 } }
+      responses:
+        "200":
+          description: Deleted
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id]
+                properties:
+                  id: { type: integer }
+        default: { $ref: "#/components/responses/Error" }
+
+components:
+  responses:
+    Error:
+      description: |
+        `{ "error": { "code", "message", "retryable"?, "infobip_id"?, "context"? } }`. Codes include OPERATOR_REQUIRED (401),
+        FORBIDDEN (403), INVALID_REQUEST_BODY (400), REQUEST_TOO_LARGE (413, an operator body over 1 MiB), INFOBIP_EMAIL_INVALID (422), INFOBIP_INVALID_PARAMETER (422),
+        INFOBIP_ACCOUNT_HOST_INVALID (409), INFOBIP_KEY_INVALID (401), K9O_MESSAGING_INVALID_RECIPIENT (422),
+        K9O_MESSAGING_DESTINATION_SUPPRESSED (403), INFOBIP_SENDER_DOMAIN_UNVERIFIED (409) and
+        K9O_MESSAGING_PROVIDER_UNAVAILABLE (502, `context.reason` is one of provider_unreachable, provider_server_error,
+        provider_rate_limited, provider_rejected, send_outcome_unknown).
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error]
+            properties:
+              error:
+                type: object
+                required: [code, message]
+                properties:
+                  code: { type: string }
+                  message: { type: string }
+                  retryable: { type: boolean }
+                  infobip_id: { type: string }
+                  context:
+                    type: object
+                    properties:
+                      reason: { type: string }
+                      provider_code: { type: string }
+  schemas:
+    EmailSendRequest:
+      type: object
+      description: |
+        `infobip.email.send`. Not part of the platform's `k9o.messaging.send`, whose email is plain text and one subject.
+        The sender is an install setting, never a field. At most 50 different addresses across `to`, `cc` and `bcc` (case-insensitive, trimmed; repeats are counted once and sent once). With `cc` or `bcc`
+        the call is one message with `preserveRecipients: true`; with only `to` it is one message per recipient, each with its
+        own claimed send id. Without `template_id` a `subject` and an `html` or `text` body are required. `html` and `text`
+        are refused beside a `template_id`. If `html` and `text` are both given, Infobip uses `html`.
+      required: [idempotency_key, to]
+      additionalProperties: false
+      properties:
+        idempotency_key:
+          type: string
+          description: Required. The send id; a repeat is answered from the stored row, before any other check.
+        to:
+          oneOf:
+            - { type: string, format: email }
+            - type: array
+              minItems: 1
+              items: { type: string, format: email, maxLength: 256 }
+        cc:
+          type: array
+          items: { type: string, format: email, maxLength: 256 }
+        bcc:
+          type: array
+          items: { type: string, format: email, maxLength: 256 }
+        subject:
+          type: string
+          maxLength: 200
+          description: Plain text, no line break. Required unless `template_id` is set.
+        html:
+          type: string
+          description: At most 512 KiB, and the whole serialised send must fit 512 KiB. Not parsed, rewritten, stored or logged; nothing it links to is fetched.
+        text:
+          type: string
+        template_id:
+          type: integer
+          minimum: 1
+          description: An Infobip Broadcast template.
+        placeholders:
+          type: object
+          description: Per recipient, keyed by an address in `to`; string values replace `{{name}}`.
+          additionalProperties:
+            type: object
+            additionalProperties: { type: string }
+        default_placeholders:
+          type: object
+          additionalProperties: { type: string }
+        attachments:
+          type: array
+          maxItems: 20
+          description: |
+            Bytes in the call only. The whole send body (html, attachments as base64, and the request envelope) is at most
+            512 KiB, which leaves about 380 KiB of raw file data; a larger send is refused with `request_too_large` before any
+            call. (25 MB per file waits on a by-reference send.) File types Infobip blocks are refused before the call. A URL, a path or an `uploadedReference` is refused and nothing is fetched.
+          items: { $ref: "#/components/schemas/EmailAttachment" }
+        reply_to:
+          type: string
+          format: email
+        headers:
+          type: object
+          description: Only `List-Unsubscribe` and names beginning `X-Custom-` followed by token characters; a value is at most 998 bytes and holds no control character.
+          additionalProperties: { type: string, maxLength: 998 }
+        track_opens:
+          type: boolean
+          default: false
+          description: Off unless set. Refused on an identity message and on a send with no `html`.
+        track_clicks:
+          type: boolean
+          default: false
+          description: Off unless set. Refused on an identity message and on a send with no `html`.
+        identity:
+          type: boolean
+          description: True for a sign-in or verification message; tracking is refused on it.
+    EmailAttachment:
+      type: object
+      required: [file_name, content_type, content]
+      additionalProperties: false
+      properties:
+        file_name: { type: string, maxLength: 255 }
+        content_type: { type: string, examples: ["application/pdf"] }
+        content: { type: string, contentEncoding: base64 }
+    EmailSendResult:
+      type: object
+      required: [status, message_id, bulk_id]
+      properties:
+        status: { type: string, enum: [accepted] }
+        sendId: { type: string }
+        message_id: { type: string }
+        bulk_id: { type: string }
+        results:
+          type: array
+          description: With several `to` recipients and no cc or bcc, one entry per message sent.
+          items: { type: object }
+    EmailTemplate:
+      type: object
+      description: The fields Infobip's template answers carry that this extension returns. The template html is never returned.
+      required: [id]
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        subject: { type: string }
+        image_preview_url: { type: string }
+        created_at: { type: string }
+        updated_at: { type: string }
+    EmailTemplateInput:
+      type: object
+      description: Create requires `html`; the whole multipart request is at most 512 KiB; update takes the fields to change. `from` must be one of the configured email senders.
+      additionalProperties: false
+      properties:
+        html: { type: string }
+        name: { type: string, maxLength: 255 }
+        from: { type: string }
+        reply_to: { type: string, format: email }
+        subject: { type: string, maxLength: 200 }
+        preheader: { type: string, maxLength: 75 }
+    EmailInvalidError:
+      type: object
+      description: A direct email send that breaks a rule, refused before Infobip is called.
+      required: [code, context]
+      properties:
+        code: { type: string, enum: [INFOBIP_EMAIL_INVALID] }
+        http_status: { type: integer, enum: [422] }
+        message: { type: string, description: Names a position, never a recipient, subject, file name or byte. }
+        context:
+          type: object
+          required: [reason]
+          properties:
+            reason:
+              type: string
+              enum:
+                - recipients_over_limit
+                - subject_invalid
+                - html_too_large
+                - attachment_too_large
+                - attachment_count
+                - attachment_type_blocked
+                - template_with_content
+                - header_not_allowed
+                - reply_to_invalid
+                - tracking_not_allowed
+                - request_too_large

@@ -1,0 +1,25 @@
+{
+  "name": "@k9o-ext/infobip",
+  "version": "0.3.11",
+  "description": "Infobip SMS, one-way voice, email and WhatsApp provider for Kilimanjaro Extensions, behind k9o.messaging.send",
+  "type": "module",
+  "main": "function/main.ts",
+  "types": "function/main.ts",
+  "scripts": {
+    "test": "bun test",
+    "typecheck": "tsc --noEmit",
+    "typecheck:function": "tsc --noEmit -p tsconfig.function.json",
+    "build:iframe": "bun ./scripts/build-iframe.ts"
+  },
+  "dependencies": {
+    "@k9o/extension-runtime": "^1.7.0",
+    "@k9o/extension-manifest": "^1.7.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.1.0",
+    "bun-types": "^1.1.0",
+    "react": "^19.2.6",
+    "react-dom": "^19.2.6",
+    "typescript": "^5.6.0"
+  }
+}
